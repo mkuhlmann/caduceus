@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ChevronRight } from 'lucide-vue-next'
+import { ChevronRight, ShieldAlert } from 'lucide-vue-next'
 import type { AgentTurn, ApprovalStep, ClarifyStep, CredentialStep, Step, TextStep, ToolStep } from '@/lib/turns'
 import { awaitsUser, prettyToolName } from '@/lib/turns'
 import { handleCodeCopy } from '@/lib/markdown'
@@ -146,8 +146,19 @@ const working = computed(() => {
 
 			<div v-else class="route-thread my-3">
 				<div class="ml-6 max-w-[72ch] rounded-lg border border-gold/50 bg-gold-soft/40 p-3">
-					<p class="text-sm font-medium">Hermes wants to run a command that needs your approval</p>
-					<p v-if="seg.step.description" class="mt-0.5 text-sm text-ink-2">{{ seg.step.description }}</p>
+					<template v-if="seg.step.smartDenied">
+						<p class="flex items-center gap-1.5 text-sm font-medium">
+							<ShieldAlert :size="16" class="shrink-0 text-rose" /> Smart approval stopped a risky command
+						</p>
+						<p class="mt-0.5 text-sm text-ink-2">
+							It judged the command too dangerous to run on its own. You can still allow it, for this one run.
+						</p>
+						<p v-if="seg.step.description" class="mt-1 text-sm text-ink-2">{{ seg.step.description }}</p>
+					</template>
+					<template v-else>
+						<p class="text-sm font-medium">Hermes wants to run a command that needs your approval</p>
+						<p v-if="seg.step.description" class="mt-0.5 text-sm text-ink-2">{{ seg.step.description }}</p>
+					</template>
 					<pre
 						v-if="seg.step.command"
 						class="mt-2 overflow-x-auto rounded-md bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap"

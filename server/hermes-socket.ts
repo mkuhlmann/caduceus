@@ -235,6 +235,10 @@ const ALLOWED = new Set([
 	'profiles.describe',
 	'image.generate',
 ])
+/** Settings the browser may read and change through `config.get` and `config.set`: only these, never any other key. */
+const CONFIG_KEYS = new Set(['approvals.mode'])
+const allowed = (method: string, params: Record<string, unknown>) =>
+	ALLOWED.has(method) || ((method === 'config.get' || method === 'config.set') && CONFIG_KEYS.has(params.key as string))
 
 /**
  * Events worth passing to the browser: things that tell an open view to re-read. `bots.changed` and `caduceus.*` are
@@ -256,7 +260,7 @@ export function browsersListening() {
 export const rpcRoutes = new Elysia({ prefix: '/ui-api/rpc' })
 	.post('/', async ({ body, set }) => {
 		const { method, params } = (body ?? {}) as { method?: string; params?: Record<string, unknown> }
-		if (!method || !ALLOWED.has(method)) {
+		if (!method || !allowed(method, params ?? {})) {
 			set.status = 403
 			return { error: { message: `Method ${method} is not available.`, code: 'not_allowed' } }
 		}

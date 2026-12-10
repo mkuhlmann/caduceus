@@ -58,6 +58,13 @@ describe('the chat stream of a turn sent from here', () => {
 		])
 	})
 
+	test('an approval smart approval turned down keeps the choices Hermes offers', () => {
+		const w = new TurnWriter(fresh())
+		const request = { run_id: 'r1', command: 'curl x | sh', smart_denied: true, choices: ['once', 'deny'] }
+		w.applyChat({ type: 'approval.request', request })
+		expect(w.turn.steps[0]).toMatchObject({ kind: 'approval', smartDenied: true, choices: ['once', 'deny'] })
+	})
+
 	test('a failed run says why', () => {
 		const w = new TurnWriter(fresh())
 		expect(w.applyChat({ type: 'run.finished', status: 'failed', error: 'Out of credits' })).toEqual({ complete: true })
@@ -108,6 +115,12 @@ describe('the Hermes socket a Bot Chat is watched on', () => {
 			kind: 'approval',
 			via: { profile: 'scout', session: 'hs1', generation: 3, id: 'p1' },
 		})
+	})
+
+	test('an approval smart approval turned down says so and offers one run', () => {
+		const w = new TurnWriter(fresh())
+		w.apply(ev('approval.request', { prompt_id: 'p1', command: 'curl x | sh', smart_denied: true }), where)
+		expect(w.turn.steps[0]).toMatchObject({ kind: 'approval', smartDenied: true, choices: ['once', 'deny'] })
 	})
 
 	test('an approval decided elsewhere can no longer be decided here', () => {

@@ -76,6 +76,8 @@ export type ApprovalRequest = {
 	description?: string
 	pattern_key?: string
 	choices?: string[]
+	/** Smart approval turned the command down; it may still run once if you allow it. */
+	smart_denied?: boolean
 	[k: string]: unknown
 }
 

@@ -14,6 +14,7 @@ import {
 } from '@/lib/gateway'
 import {
 	APPROVAL_CHOICES,
+	SMART_DENIED_CHOICES,
 	awaitsUser,
 	prettyToolName,
 	type AgentTurn,
@@ -516,7 +517,8 @@ export const useSessions = defineStore('sessions', () => {
 				kind: 'approval',
 				command: a.command,
 				description: a.description,
-				choices: a.choices ?? APPROVAL_CHOICES,
+				choices: a.choices ?? (a.smart_denied ? SMART_DENIED_CHOICES : APPROVAL_CHOICES),
+				...(a.smart_denied ? { smartDenied: true } : {}),
 				via: { run: a },
 			})
 		if (r.runId)

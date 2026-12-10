@@ -1,5 +1,6 @@
 import {
 	APPROVAL_CHOICES,
+	SMART_DENIED_CHOICES,
 	CREDENTIAL_METHODS,
 	type AgentTurn,
 	type ApprovalStep,
@@ -141,7 +142,9 @@ export class TurnWriter {
 		this.flush()
 		const id = step.via && 'id' in step.via ? step.via.id : undefined
 		if (id && this.turn.steps.some((s) => s.kind === 'approval' && s.via && 'id' in s.via && s.via.id === id)) return
-		this.turn.steps.push({ ...step, kind: 'approval', choices: step.choices ?? APPROVAL_CHOICES })
+		const { smartDenied, ...rest } = step
+		const choices = rest.choices ?? (smartDenied ? SMART_DENIED_CHOICES : APPROVAL_CHOICES)
+		this.turn.steps.push({ ...rest, kind: 'approval', choices, ...(smartDenied ? { smartDenied } : {}) })
 	}
 
 	/** Show a clarify question, once however often it is reported. */
@@ -181,6 +184,7 @@ export class TurnWriter {
 					command: ev.request.command,
 					description: ev.request.description,
 					choices: ev.request.choices,
+					smartDenied: ev.request.smart_denied === true,
 					via: { run: ev.request },
 				})
 				return {}
@@ -255,6 +259,7 @@ export class TurnWriter {
 					command: p.command,
 					description: p.description,
 					choices: p.choices,
+					smartDenied: p.smart_denied === true,
 					via: { ...where, generation, id: p.prompt_id },
 				})
 				return {}

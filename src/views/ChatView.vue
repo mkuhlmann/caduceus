@@ -23,6 +23,7 @@ import AgentTurnView from '@/components/chat/AgentTurnView.vue'
 import type { ClarifyStep } from '@/lib/turns'
 import Composer from '@/components/chat/Composer.vue'
 import ModelSwitcher from '@/components/chat/ModelSwitcher.vue'
+import ApprovalModeSwitcher from '@/components/chat/ApprovalModeSwitcher.vue'
 import BotSidebar from '@/components/bots/BotSidebar.vue'
 import BotAvatar from '@/components/bots/BotAvatar.vue'
 import BotSettingsModal from '@/components/bots/BotSettingsModal.vue'
@@ -429,6 +430,8 @@ const showSwitcher = computed(
 		!scheduleChat.value &&
 		(!bot.value || bot.value.connected),
 )
+// The approval mode belongs to the bot; Hermes is asked for it over its socket, which the dashboard login opens.
+const showApprovals = computed(() => !!app.dashboard?.ok && !scheduleChat.value && (!bot.value || bot.value.connected))
 // Without the switcher, the header still says which model runs.
 const shownModel = computed(() => (showSwitcher.value ? '' : (bot.value?.model ?? defaultModel.value?.model ?? '')))
 const switchingModel = ref(false)
@@ -837,8 +840,14 @@ async function connectThisBot() {
 					@send="send"
 					@stop="id && sessions.stop(id)"
 				>
-					<template v-if="showSwitcher" #tools>
-						<ModelSwitcher :current="chatModel" :busy="switchingModel || creating" @pick="pickModel" />
+					<template v-if="showSwitcher || showApprovals" #tools>
+						<ModelSwitcher
+							v-if="showSwitcher"
+							:current="chatModel"
+							:busy="switchingModel || creating"
+							@pick="pickModel"
+						/>
+						<ApprovalModeSwitcher v-if="showApprovals" :profile="activeProfile" :name="bot?.displayName ?? 'Hermes'" />
 					</template>
 				</Composer>
 			</div>
