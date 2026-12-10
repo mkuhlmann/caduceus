@@ -110,6 +110,13 @@ async function save() {
 				<p class="mt-2 rounded-md bg-rose-soft px-3 py-2 text-sm">
 					Copy the secret now. It will not be shown again. The outside service uses it to sign its requests.
 				</p>
+				<p class="mt-2 text-sm text-ink-2">
+					GitHub, GitLab and Linear sign their own way. Any other service sends the Unix time in seconds in
+					<code class="font-mono text-xs">X-Webhook-Timestamp</code> and a hex HMAC-SHA256 of
+					<code class="font-mono text-xs">timestamp.body</code> in
+					<code class="font-mono text-xs">X-Webhook-Signature-V2</code>. Hermes turns away the older
+					<code class="font-mono text-xs">X-Webhook-Signature</code>.
+				</p>
 			</div>
 		</div>
 

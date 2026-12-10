@@ -107,10 +107,9 @@ async function lastReply(sessionId: string, profile: string): Promise<string> {
 		const r = await gw<{ data: Array<{ role: string; content: unknown }> }>(
 			`${gwBase(profile)}/api/sessions/${encodeURIComponent(sessionId)}/messages?limit=6&order=latest`,
 		)
-		const list = r.data ?? []
-		// Newest first when Hermes applied the order; an older backend answers oldest first.
-		const ordered = (r as { order?: string }).order === 'latest' ? list : [...list].reverse()
-		for (const m of ordered) if (m.role === 'assistant' && textOf(m.content).trim()) return textOf(m.content)
+		// The newest messages, oldest first: read them from the end.
+		for (const m of [...(r.data ?? [])].reverse())
+			if (m.role === 'assistant' && textOf(m.content).trim()) return textOf(m.content)
 	} catch {}
 	return ''
 }

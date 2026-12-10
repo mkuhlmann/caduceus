@@ -20,9 +20,7 @@ const idOf = (m: Message | undefined) => (m?.id == null ? NaN : Number(m.id))
 /** The newest `limit` messages, and whether older ones exist on the server. */
 export async function fetchTail(id: string, limit: number): Promise<Tail> {
 	const r = await gateway.messagesPage(id, { limit })
-	// An older Hermes ignores `order` and pages from the oldest message: that page is not the end of the chat.
-	if (r.pagination?.order !== 'latest') return { ms: await gateway.messages(id), more: false }
-	return { ms: r.data, more: r.data.length >= r.pagination.limit }
+	return { ms: r.data, more: r.data.length >= (r.pagination?.limit ?? limit) }
 }
 
 /** The page of messages just before the newest `offset` ones. */
