@@ -49,6 +49,8 @@ function close(reason: string) {
 		p.reject(new RpcError(`Hermes socket closed: ${reason}`, 'socket_closed'))
 	}
 	pending.clear()
+	// Hermes answers a request only on the socket it went out on.
+	asked.clear()
 	for (const fn of viewers) fn({ type: 'socket.closed', payload: { reason } })
 }
 
@@ -130,11 +132,52 @@ function handle(frame: any) {
 	}
 	if (frame.method === 'event' && frame.params?.type) {
 		const event = { type: String(frame.params.type), payload: frame.params.payload ?? null, params: frame.params }
+		if (event.type === 'request.cancel' && typeof event.payload?.id === 'string') asked.delete(event.payload.id)
 		for (const fn of listeners) fn(event)
 		for (const fn of viewers) fn(event)
+		return
 	}
-	// Requests from Hermes (a sudo password, a secret, a question) go to every viewer of a session. Any answer,
-	// even an error, would settle them for Hermes Desktop too, so they are left to the apps that show them.
+	// Requests from Hermes go to every viewer of a session. Any answer, even an error, would settle them for Hermes
+	// Desktop too, so only the masked prompts a person answers here are passed on, and nothing answers for them.
+	if (typeof frame.method === 'string' && typeof frame.id === 'string') {
+		const request = heard(frame)
+		if (!request) return
+		const event = { type: 'server.request', payload: request, params: frame.params ?? {} }
+		for (const fn of viewers) fn(event)
+	}
+}
+
+/**
+ * Hermes' requests for one masked value: a password, a sign-in code, a login to save. The answer is `{ value }`
+ * (`''` skips); for `vault.save_login` the value is JSON `{ identifier, password }`.
+ */
+export const VALUE_PROMPTS = new Set(['sudo', 'secret', 'vault.save_login', 'vault.code', 'vault.unlock_prompt'])
+
+/** A request Hermes put to this socket and waits on. Its params name the chat and what is asked, never a secret. */
+export type ServerRequest = { id: string; method: string; params: Record<string, unknown> }
+
+/** Masked prompts Hermes asked on this socket that nobody here has answered: only these may be answered. */
+const asked = new Map<string, string>()
+
+/** Note a masked prompt Hermes asked, as a frame or in a resume's `open_requests`; null for any other request. */
+export function heard(r: { id?: unknown; method?: unknown; params?: unknown }): ServerRequest | null {
+	if (typeof r.id !== 'string' || typeof r.method !== 'string' || !VALUE_PROMPTS.has(r.method)) return null
+	const params = r.params && typeof r.params === 'object' ? (r.params as Record<string, unknown>) : {}
+	asked.set(r.id, r.method)
+	return { id: r.id, method: r.method, params }
+}
+
+/**
+ * Answer a masked prompt Hermes asked on this socket. The value goes straight into the response frame: the relay
+ * neither keeps nor logs it. False when no such prompt waits here (answered, withdrawn, or never asked).
+ */
+export function answerRequest(id: string, value: string): boolean {
+	const socket = ws
+	if (!asked.has(id)) return false
+	if (!socket || socket.readyState !== WebSocket.OPEN) throw new RpcError('Hermes socket is not open.', 'socket_closed')
+	asked.delete(id)
+	socket.send(JSON.stringify({ jsonrpc: '2.0', id, result: { value } }))
+	return true
 }
 
 /** Open the socket and say whether Hermes can show a live session to a viewer on it. */

@@ -756,6 +756,7 @@ async function connectThisBot() {
 									:stats="statsOf(t.key)"
 									@approve="(step, c) => id && sessions.answerApproval(id, step, c)"
 									:answer="answerClarify"
+									:credential="sessions.answerCredential"
 								/>
 							</div>
 							<AgentTurnView
@@ -765,6 +766,7 @@ async function connectThisBot() {
 								:stats="statsOf(t.key)"
 								@approve="(step, c) => id && sessions.answerApproval(id, step, c)"
 								:answer="answerClarify"
+								:credential="sessions.answerCredential"
 							/>
 						</template>
 					</div>

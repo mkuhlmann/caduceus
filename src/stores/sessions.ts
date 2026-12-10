@@ -14,10 +14,12 @@ import {
 } from '@/lib/gateway'
 import {
 	APPROVAL_CHOICES,
+	awaitsUser,
 	prettyToolName,
 	type AgentTurn,
 	type ApprovalStep,
 	type ClarifyStep,
+	type CredentialStep,
 	type Step,
 	type Turn,
 } from '@/lib/turns'
@@ -536,7 +538,7 @@ export const useSessions = defineStore('sessions', () => {
 			status: l ? l.status : (botTurns[id]?.status ?? (r && !r.runId ? 'Working in another channel' : undefined)),
 			waitingOn: steps.some((s) => s.kind === 'approval' && !s.resolved)
 				? 'approval'
-				: steps.some((s) => s.kind === 'clarify' && s.answer === undefined)
+				: steps.some(awaitsUser)
 					? 'answer'
 					: undefined,
 			controllable: !!l || !!r?.runId,
@@ -647,9 +649,7 @@ export const useSessions = defineStore('sessions', () => {
 				const p = live[id] === l && !streamed && after !== undefined ? savedProgress(ms, after) : null
 				if (p && (p.steps.length || p.reasoning)) {
 					// What the turn still waits for was asked on the socket, not saved: it stays after the saved steps.
-					const waiting = turn.steps.filter(
-						(s) => (s.kind === 'approval' && !s.resolved) || (s.kind === 'clarify' && s.answer === undefined),
-					)
+					const waiting = turn.steps.filter(awaitsUser)
 					turn.steps = [...p.steps, ...waiting]
 					turn.reasoning = p.reasoning
 				}
@@ -835,7 +835,9 @@ export const useSessions = defineStore('sessions', () => {
 				bt.after = startId(ms)
 				const p = bt.after !== undefined ? savedProgress(ms, bt.after) : null
 				// Questions still waiting from before the watch began come after the steps that led to them.
-				const waiting = turn.steps.filter((s) => s.kind === 'approval' || s.kind === 'clarify')
+				const waiting = turn.steps.filter(
+					(s) => s.kind === 'approval' || s.kind === 'clarify' || s.kind === 'credential',
+				)
 				if (p && waiting.length === turn.steps.length && !turn.reasoning) {
 					turn.steps = [...p.steps, ...waiting]
 					turn.reasoning = p.reasoning
@@ -962,6 +964,24 @@ export const useSessions = defineStore('sessions', () => {
 				step.answer = 'elsewhere'
 				toasts.error('That question was already answered or ran out.')
 			} else toasts.error(`Could not send the answer: ${err.message}`)
+		}
+	}
+
+	/**
+	 * Give the masked value a tool waits on, or skip it with `null`. The value goes through the relay straight to
+	 * Hermes; nothing here keeps it.
+	 */
+	async function answerCredential(step: CredentialStep, value: string | null) {
+		if (step.outcome) return
+		try {
+			await post(`ui-api/bots/${encodeURIComponent(step.via.profile)}/request`, { id: step.id, value: value ?? '' })
+			step.outcome = value === null ? 'skipped' : 'sent'
+		} catch (e) {
+			const err = e as Error & { code?: string }
+			if (err.code === 'request_not_pending') {
+				step.outcome = 'closed'
+				toasts.error('That prompt was already answered or ran out.')
+			} else toasts.error(`Could not send it: ${err.message}`)
 		}
 	}
 
@@ -1190,6 +1210,7 @@ export const useSessions = defineStore('sessions', () => {
 		stop,
 		answerApproval,
 		answerClarify,
+		answerCredential,
 		rename,
 		togglePin,
 		archive,

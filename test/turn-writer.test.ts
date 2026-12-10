@@ -19,7 +19,9 @@ const route = (t: AgentTurn) =>
 				? `${s.name} ${s.status}`
 				: s.kind === 'approval'
 					? `approval ${s.resolved ?? 'open'}`
-					: `clarify ${s.answer ?? 'open'}`,
+					: s.kind === 'clarify'
+						? `clarify ${s.answer ?? 'open'}`
+						: `${s.method} ${s.outcome ?? 'open'}`,
 	)
 
 describe('the chat stream of a turn sent from here', () => {
@@ -134,5 +136,54 @@ describe('the Hermes socket a Bot Chat is watched on', () => {
 		expect(w.apply(ev('session.replay_gap'))).toEqual({ gap: true })
 		expect(w.apply(ev('message.complete', { status: 'error', error: 'Stopped' }))).toEqual({ complete: true })
 		expect(w.turn.error).toBe('Stopped')
+	})
+
+	describe('masked prompts', () => {
+		const login = {
+			id: 'srq-1',
+			method: 'vault.save_login',
+			params: { session_id: 'hs1', origin: 'https://x.de', site: 'x.de' },
+		}
+
+		test('a login to save shows once, tied to the tool that asked, answered on this socket', () => {
+			const w = new TurnWriter(fresh())
+			w.apply(ev('tool.start', { tool_id: 't1', name: 'browser_vault' }))
+			w.apply(ev('server.request', login, null), where)
+			w.apply(ev('server.request', login, null), where)
+			expect(w.turn.steps[1]).toEqual({
+				kind: 'credential',
+				id: 'srq-1',
+				method: 'vault.save_login',
+				params: { origin: 'https://x.de', site: 'x.de' },
+				via: where,
+				during: 't1',
+			})
+			expect(route(w.turn)).toEqual(['browser_vault running', 'vault.save_login open'])
+		})
+
+		test('requests that are not a masked value pass unseen', () => {
+			const w = new TurnWriter(fresh())
+			w.apply(ev('server.request', { id: 'srq-2', method: 'preview.act', params: {} }, null), where)
+			w.apply(ev('server.request', login, null))
+			expect(w.turn.steps).toEqual([])
+		})
+
+		test('it closes when Hermes stops waiting, the tool goes on without it, or the turn ends', () => {
+			const timedOut = new TurnWriter(fresh())
+			timedOut.apply(ev('server.request', login, null), where)
+			timedOut.apply(ev('request.cancel', { id: 'srq-1', method: 'vault.save_login', reason: 'timeout' }), where)
+			expect(route(timedOut.turn)).toEqual(['vault.save_login expired'])
+
+			const toolDone = new TurnWriter(fresh())
+			toolDone.apply(ev('tool.start', { tool_id: 't1', name: 'browser_vault' }))
+			toolDone.apply(ev('server.request', login, null), where)
+			toolDone.apply(ev('tool.complete', { tool_id: 't1' }))
+			expect(route(toolDone.turn)).toEqual(['browser_vault done', 'vault.save_login closed'])
+
+			const ended = new TurnWriter(fresh())
+			ended.apply(ev('server.request', { id: 'srq-3', method: 'vault.code', params: { site: 'x.de' } }, null), where)
+			ended.apply(ev('message.complete'))
+			expect(route(ended.turn)).toEqual(['vault.code closed'])
+		})
 	})
 })

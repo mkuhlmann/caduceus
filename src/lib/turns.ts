@@ -41,7 +41,46 @@ export type ClarifyStep = {
 	/** The answer given here, or `elsewhere` when it was answered or ran out somewhere else. */
 	answer?: string
 }
-export type Step = ToolStep | TextStep | ApprovalStep | ClarifyStep
+/**
+ * A masked value a tool asks the user for while the turn waits: a login to save, a sign-in code, a password. The
+ * value goes to Hermes and nowhere else: the step never holds it.
+ */
+export type CredentialStep = {
+	kind: 'credential'
+	/** Hermes' request id: the answer names it. */
+	id: string
+	method: CredentialMethod
+	/** What Hermes says about it: the site, a hint, the command or variable it is for. */
+	params: Record<string, unknown>
+	/** The Bot Chat whose view on the Hermes socket the request came on, where it is answered. */
+	via: { profile: string; session: string }
+	/** The tool call that asked, when it is clear which: its end closes the prompt. */
+	during?: string
+	/**
+	 * How it ended: sent or skipped here, `expired` when Hermes stopped waiting, `closed` when the tool or turn went on
+	 * without it (answered on another device, or stopped).
+	 */
+	outcome?: 'sent' | 'skipped' | 'expired' | 'closed'
+}
+export type CredentialMethod = 'vault.save_login' | 'vault.code' | 'vault.unlock_prompt' | 'secret' | 'sudo'
+export const CREDENTIAL_METHODS: readonly string[] = [
+	'vault.save_login',
+	'vault.code',
+	'vault.unlock_prompt',
+	'secret',
+	'sudo',
+] satisfies CredentialMethod[]
+
+export type Step = ToolStep | TextStep | ApprovalStep | ClarifyStep | CredentialStep
+
+/** The turn waits on the user for this step: an approval, a question or a masked value still open. */
+export function awaitsUser(s: Step) {
+	return (
+		(s.kind === 'approval' && !s.resolved) ||
+		(s.kind === 'clarify' && s.answer === undefined) ||
+		(s.kind === 'credential' && !s.outcome)
+	)
+}
 
 export type UserTurn = { kind: 'user'; key: string; text: string; images: string[]; at?: number }
 export type AgentTurn = {

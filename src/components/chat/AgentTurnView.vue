@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ChevronRight } from 'lucide-vue-next'
-import type { AgentTurn, ApprovalStep, ClarifyStep, Step, TextStep, ToolStep } from '@/lib/turns'
-import { prettyToolName } from '@/lib/turns'
+import type { AgentTurn, ApprovalStep, ClarifyStep, CredentialStep, Step, TextStep, ToolStep } from '@/lib/turns'
+import { awaitsUser, prettyToolName } from '@/lib/turns'
 import { handleCodeCopy } from '@/lib/markdown'
 import ToolWaypoint from './ToolWaypoint.vue'
 import ClarifyCard from './ClarifyCard.vue'
+import CredentialCard from './CredentialCard.vue'
 import MarkdownBlocks from './MarkdownBlocks.vue'
 import RunStatsLine from './RunStatsLine.vue'
 import type { RunStats } from '@/lib/run-stats'
@@ -22,6 +23,8 @@ const props = defineProps<{
 	stats?: RunStats
 	/** Answers a clarify question; its promise settles once the answer is sent or has failed. */
 	answer?: (step: ClarifyStep, answer: string) => Promise<void>
+	/** Gives the masked value a tool waits on (`null` skips it); settles once it is sent or has failed. */
+	credential?: (step: CredentialStep, value: string | null) => Promise<void>
 }>()
 const emit = defineEmits<{ approve: [step: ApprovalStep, choice: string] }>()
 
@@ -30,6 +33,7 @@ type Segment =
 	| { kind: 'text'; key: string; step: TextStep }
 	| { kind: 'approval'; key: string; step: ApprovalStep }
 	| { kind: 'clarify'; key: string; step: ClarifyStep }
+	| { kind: 'credential'; key: string; step: CredentialStep }
 
 /** Consecutive tool calls become one stretch of the route. */
 const segments = computed<Segment[]>(() => {
@@ -41,6 +45,7 @@ const segments = computed<Segment[]>(() => {
 			else out.push({ kind: 'tools', key: `t${i}`, steps: [s] })
 		} else if (s.kind === 'text') out.push({ kind: 'text', key: `x${i}`, step: s })
 		else if (s.kind === 'clarify') out.push({ kind: 'clarify', key: `q${s.id}`, step: s })
+		else if (s.kind === 'credential') out.push({ kind: 'credential', key: `c${s.id}`, step: s })
 		else out.push({ kind: 'approval', key: `a${i}`, step: s })
 	})
 	return out
@@ -80,8 +85,7 @@ const RESOLVED_LABELS: Record<string, string> = {
 const working = computed(() => {
 	const { live, steps, reasoning } = props.turn
 	if (!live || segments.value.at(-1)?.kind === 'text') return false
-	if (steps.some((s) => (s.kind === 'approval' && !s.resolved) || (s.kind === 'clarify' && s.answer === undefined)))
-		return false
+	if (steps.some(awaitsUser)) return false
 	return steps.length > 0 || !reasoning
 })
 </script>
@@ -134,6 +138,10 @@ const working = computed(() => {
 
 			<div v-else-if="seg.kind === 'clarify'" class="route-thread my-3">
 				<ClarifyCard :step="seg.step" :send="answer && ((a) => answer!(seg.step, a))" />
+			</div>
+
+			<div v-else-if="seg.kind === 'credential'" class="route-thread my-3">
+				<CredentialCard :step="seg.step" :send="credential && ((v) => credential!(seg.step, v))" />
 			</div>
 
 			<div v-else class="route-thread my-3">

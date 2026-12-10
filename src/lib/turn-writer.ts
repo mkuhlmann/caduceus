@@ -1,4 +1,13 @@
-import { APPROVAL_CHOICES, type AgentTurn, type ApprovalStep, type ClarifyStep, type ToolStep } from './turns'
+import {
+	APPROVAL_CHOICES,
+	CREDENTIAL_METHODS,
+	type AgentTurn,
+	type ApprovalStep,
+	type ClarifyStep,
+	type CredentialMethod,
+	type CredentialStep,
+	type ToolStep,
+} from './turns'
 import type { WatchEvent } from './bot-watch'
 import type { ChatEvent } from './gateway'
 import type { RunClock } from './run-stats'
@@ -70,6 +79,32 @@ export class TurnWriter {
 		if (!step) return
 		step.status = failed ? 'failed' : 'done'
 		if (output !== undefined) step.output = output
+		// The tool went on without the value it asked for: it was given on another device, or Hermes stopped waiting.
+		if (step.id) for (const c of this.credentials()) if (c.during === step.id) c.outcome = 'closed'
+	}
+
+	private credentials() {
+		return this.turn.steps.filter((s): s is CredentialStep => s.kind === 'credential' && !s.outcome)
+	}
+
+	/** Show a masked prompt a tool waits on, once however often it is reported. */
+	credential(request: { id?: unknown; method?: unknown; params?: unknown }, via: CredentialStep['via']) {
+		this.flush()
+		const { id, method } = request
+		if (typeof id !== 'string' || typeof method !== 'string' || !CREDENTIAL_METHODS.includes(method)) return
+		if (this.turn.steps.some((s) => s.kind === 'credential' && s.id === id)) return
+		// Asked from inside a tool call; with one running, it is that one.
+		const running = this.turn.steps.filter((s): s is ToolStep => s.kind === 'tool' && s.status === 'running')
+		const params = request.params && typeof request.params === 'object' ? { ...request.params } : {}
+		delete (params as Record<string, unknown>).session_id
+		this.turn.steps.push({
+			kind: 'credential',
+			id,
+			method: method as CredentialMethod,
+			params: params as Record<string, unknown>,
+			via,
+			...(running.length === 1 && running[0]!.id ? { during: running[0]!.id } : {}),
+		})
 	}
 
 	flush() {
@@ -243,8 +278,17 @@ export class TurnWriter {
 			case 'clarify.settled':
 				if (p.prompt_id) this.clarifySettled(p.prompt_id)
 				return {}
+			case 'server.request':
+				if (where) this.credential(p, where)
+				return {}
+			case 'request.cancel': {
+				const step = this.credentials().find((s) => s.id === p.id)
+				if (step) step.outcome = p.reason === 'timeout' ? 'expired' : 'closed'
+				return {}
+			}
 			case 'message.complete':
 				this.flush()
+				for (const c of this.credentials()) c.outcome = 'closed'
 				if (p.status === 'error' && typeof p.error === 'string' && p.error) {
 					this.turn.error = p.error
 					const code = p.error_surface?.code

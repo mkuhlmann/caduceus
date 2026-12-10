@@ -14,6 +14,8 @@
  *
  *   - A message streams a reply with a tool call, saved to the chat as it goes, as Hermes does.
  *   - "approve" in a message makes the run ask for an approval; it waits until it is answered.
+ *   - In a Bot Chat, "login" in a message makes its browser_vault call ask for a login to save, and "code" for a
+ *     sign-in code (masked prompts); the turn waits until one is sent or skipped. The value is never logged.
  *   - "drop" in a message breaks the connection once mid-reply, so the browser has to rejoin the stream.
  *   - Schedule runs (#/chat/cron-contest, #/chat/cron-digest) refuse messages as Hermes does
  *     (`cron_session_read_only`). The first is known as a schedule's and replies go to a chat for its job; the second
@@ -605,6 +607,8 @@ const activeRuns: Record<string, string> = {}
 const activeRunIds = new Set<string>()
 let scoutApproved = false
 const waiters = new Map<string, () => void>()
+/** Masked prompts a Bot Chat turn waits on: told whether a value was sent or the prompt skipped. */
+const asks = new Map<string, (sent: boolean) => void>()
 const waitFor = (key: string) => new Promise<void>((r) => waiters.set(key, r))
 const release = (key: string) => {
 	const r = waiters.get(key)
@@ -641,7 +645,7 @@ function serve(st: Stream, after: number, dropAt?: number) {
 }
 
 // Bot watches: per bot, the viewers and the turn running now.
-type Turn = { generation: number; prompts: Record<string, unknown>[] }
+type Turn = { generation: number; prompts: Record<string, unknown>[]; requests: Record<string, unknown>[] }
 type Watcher = { send: (event: string, data: unknown) => void; close: () => void }
 const watchers: Record<string, Set<Watcher>> = {}
 const running: Record<string, Turn | undefined> = {}
@@ -659,7 +663,7 @@ function save(id: string, ...ms: Msg[]) {
 async function botTurn(bot: string, text: string, fromHere: boolean) {
 	const id = `bot-${bot}`
 	const gen = ++generation
-	const turn: Turn = { generation: gen, prompts: [] }
+	const turn: Turn = { generation: gen, prompts: [], requests: [] }
 	running[bot] = turn
 	activeRuns[id] = `run-${gen}`
 	activeRunIds.add(`run-${gen}`)
@@ -692,6 +696,38 @@ async function botTurn(bot: string, text: string, fromHere: boolean) {
 		emit(bot, 'approval.request', prompt, gen)
 		await waitFor(`p-${gen}`)
 		turn.prompts = []
+		await sleep(400)
+	}
+	const masked = /login/i.test(text) ? 'vault.save_login' : /code/i.test(text) ? 'vault.code' : null
+	if (masked) {
+		const vaultCall = `call_${nextId}`
+		const action = masked === 'vault.save_login' ? 'save_login' : 'enter_code'
+		emit(bot, 'tool.start', { tool_id: vaultCall, name: 'browser_vault', context: action, args: { action } }, gen)
+		save(id, {
+			id: nextId++,
+			role: 'assistant',
+			content: '',
+			timestamp: Math.floor(Date.now() / 1000),
+			tool_calls: [
+				{ id: vaultCall, type: 'function', function: { name: 'browser_vault', arguments: JSON.stringify({ action }) } },
+			],
+		})
+		await sleep(400)
+		const request = {
+			id: `srq-${gen}`,
+			method: masked,
+			params:
+				masked === 'vault.save_login'
+					? { origin: 'https://accounts.example-shop.com', site: 'accounts.example-shop.com' }
+					: { site: 'accounts.example-shop.com', hint: 'Sent by text message to the number ending in 42.' },
+		}
+		turn.requests.push(request)
+		emit(bot, 'server.request', request, gen)
+		const sent = await new Promise<boolean>((r) => asks.set(request.id, r))
+		turn.requests = []
+		const result = sent ? '{"success": true, "filled_fields": 2}' : '{"success": false, "error_type": "save_declined"}'
+		emit(bot, 'tool.complete', { tool_id: vaultCall, result_text: result }, gen)
+		save(id, { id: nextId++, role: 'tool', content: result, tool_call_id: vaultCall, tool_name: 'browser_vault' })
 		await sleep(400)
 	}
 	const reply = `Done with "${text.slice(0, 40)}". The machine has been up for 12 days.`
@@ -836,6 +872,17 @@ async function scenario(req: Request, url: URL, p: string): Promise<Response | u
 			? json({ ok: true })
 			: json({ error: { message: 'Not pending', code: 'approval_not_pending' } }, 409)
 	}
+	m = /^bots\/([^/]+)\/request$/.exec(p)
+	if (m && req.method === 'POST') {
+		const body: any = await req.json()
+		// Never log the value: it stands for a password or a code.
+		console.log('masked prompt via socket', m[1], body.id, body.value ? 'sent' : 'skipped')
+		const answer = asks.get(body.id)
+		if (!answer) return json({ error: { message: 'Not pending', code: 'request_not_pending' } }, 409)
+		asks.delete(body.id)
+		answer(!!body.value)
+		return json({ ok: true })
+	}
 	m = /^bots\/([^/]+)\/watch$/.exec(p)
 	if (m) {
 		const bot = decodeURIComponent(m[1]!)
@@ -856,6 +903,7 @@ async function scenario(req: Request, url: URL, p: string): Promise<Response | u
 						running: !!turn,
 						generation: turn?.generation ?? null,
 						prompts: turn?.prompts ?? [],
+						requests: turn?.requests ?? [],
 					})
 					;(watchers[bot] ??= new Set()).add(me)
 					console.log('watch attached', bot, turn ? `running ${turn.generation}` : 'idle')

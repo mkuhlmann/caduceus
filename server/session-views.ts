@@ -23,6 +23,8 @@ export type Attached = {
 	execution_generation?: number
 	revision?: number
 	prompts?: Array<Record<string, unknown>>
+	/** Hermes' requests to the chat's viewers still unanswered (a masked prompt, a question). */
+	open_requests?: Array<{ id?: unknown; method?: unknown; params?: unknown }>
 }
 
 /** One event on the socket, with `session_id` in `params` when it is about a chat. */

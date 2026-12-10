@@ -8,7 +8,13 @@ class FakeView {
 	private ended = false
 
 	constructor(
-		readonly ready = { session: 'hs1', running: false, generation: null as number | null, prompts: [] as any[] },
+		readonly ready: {
+			session: string
+			running: boolean
+			generation: number | null
+			prompts: any[]
+			requests?: any[]
+		} = { session: 'hs1', running: false, generation: null, prompts: [] },
 	) {}
 
 	send(type: string, generation: number | null, payload: Record<string, unknown> = {}) {
@@ -84,6 +90,25 @@ describe('turns started elsewhere', () => {
 		const r = recorder()
 		await watchBotChat('scout', 's1', { onTurn: r.onTurn }, sourceOf(view))
 		expect(r.log).toEqual(['start 4 midway', '4: approval.request'])
+	})
+
+	test('joined midway, with a masked prompt still open', async () => {
+		const view = new FakeView({
+			session: 'hs1',
+			running: true,
+			generation: 4,
+			prompts: [],
+			requests: [{ id: 'srq-1', method: 'vault.code', params: { site: 'x.de' } }],
+		})
+		const seen: WatchEvent[] = []
+		await watchBotChat('scout', 's1', { onTurn: () => ({ event: (ev) => seen.push(ev), end() {} }) }, sourceOf(view))
+		expect(seen).toEqual([
+			{
+				type: 'server.request',
+				payload: { id: 'srq-1', method: 'vault.code', params: { site: 'x.de' } },
+				generation: 4,
+			},
+		])
 	})
 })
 

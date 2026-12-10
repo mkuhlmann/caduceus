@@ -1,5 +1,16 @@
 import { Elysia } from 'elysia'
-import { onSocketEvent, rpc, RpcError, viewerSupport, views, type SocketEvent } from './hermes-socket'
+import { Type } from '@sinclair/typebox'
+import {
+	answerRequest,
+	heard,
+	onSocketEvent,
+	rpc,
+	RpcError,
+	viewerSupport,
+	views,
+	type ServerRequest,
+	type SocketEvent,
+} from './hermes-socket'
 import type { View } from './session-views'
 import { relay } from './relay'
 import { onChatStream } from './runs'
@@ -10,7 +21,7 @@ import { BOT_CHAT } from '../src/lib/notifications'
  * A bot's Bot Chat runs in the bot's own queue inside the gateway, and its chat stream reports nothing until the
  * reply is done. A socket the gateway serves (the Webapp's, with `session_authority`) can view that chat as Hermes
  * Desktop does: this attaches the relay's socket as a viewer of one chat and passes its turn to the browser, and
- * answers the approvals and clarify questions the turn asks for.
+ * answers the approvals, clarify questions and masked prompts (a login to save, a sign-in code) the turn asks for.
  *
  * `GET /ui-api/bots/:name/watch?session=<id>` streams `ready` (what is running and pending at attach), then the
  * turn's events. A dashboard that cannot view a session answers 409 `no_viewer`, and the browser falls back to
@@ -32,6 +43,8 @@ const TURN = new Set([
 	'approval.settled',
 	'clarify.request',
 	'clarify.settled',
+	'server.request',
+	'request.cancel',
 	'session.replay_gap',
 ])
 
@@ -174,6 +187,7 @@ export const botWatchRoutes = new Elysia({ prefix: '/ui-api/bots' })
 						running: !!attached.running,
 						generation: attached.execution_generation ?? null,
 						prompts: attached.prompts ?? [],
+						requests: (attached.open_requests ?? []).map(heard).filter((r): r is ServerRequest => !!r),
 					})
 					for (const e of early) if (e.params?.session_id === attached.session_id) forward(e)
 					ping = setInterval(() => send('ping', {}), 25_000)
@@ -230,3 +244,23 @@ export const botWatchRoutes = new Elysia({ prefix: '/ui-api/bots' })
 			return { error: { message: err.message, code: err.code } }
 		}
 	})
+	.post(
+		'/:name/request',
+		({ body, set }) => {
+			// The value is a password or a code: it goes into the answer to Hermes and nowhere else, not even an error.
+			try {
+				if (answerRequest(body.id, body.value)) return { ok: true }
+				set.status = 409
+				return { error: { message: 'That prompt was already answered or ran out.', code: 'request_not_pending' } }
+			} catch (e) {
+				set.status = 502
+				return { error: { message: (e as Error).message, code: (e as RpcError).code } }
+			}
+		},
+		{
+			body: Type.Object({
+				id: Type.String({ minLength: 1, maxLength: 200 }),
+				value: Type.String({ maxLength: 20_000 }),
+			}),
+		},
+	)

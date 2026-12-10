@@ -38,7 +38,14 @@ export type WatchSource = (
 	sessionId: string,
 	signal: AbortSignal,
 ) => Promise<{ ready: Ready; events: AsyncIterable<WatchEvent> } | null>
-type Ready = { session: string; running: boolean; generation: number | null; prompts: Array<Record<string, any>> }
+type Ready = {
+	session: string
+	running: boolean
+	generation: number | null
+	prompts: Array<Record<string, any>>
+	/** Masked prompts Hermes still waits on (`server.request`): a login to save, a sign-in code, a password. */
+	requests?: Array<Record<string, any>>
+}
 
 const READY_MS = 5000
 const RETRY_MS = [2000, 4000, 8000, 15_000, 30_000]
@@ -110,6 +117,7 @@ export async function watchBotChat(
 				payload: p,
 				generation: typeof p.execution_generation === 'number' ? p.execution_generation : ready.generation,
 			}))
+			.concat((ready.requests ?? []).map((r) => ({ type: 'server.request', payload: r, generation: ready.generation })))
 		if (claimed && isClaimed(ready.generation)) return asked.forEach((ev) => claimed!.feed(ev))
 		if (ready.generation !== null && done.has(ready.generation)) return
 		if (!current || current.generation !== ready.generation) {
@@ -208,6 +216,7 @@ const relay: WatchSource = async (profile, sessionId, signal) => {
 				running: !!r.running,
 				generation: r.generation ?? null,
 				prompts: Array.isArray(r.prompts) ? r.prompts : [],
+				requests: Array.isArray(r.requests) ? r.requests : [],
 			},
 			events: events(),
 		}
